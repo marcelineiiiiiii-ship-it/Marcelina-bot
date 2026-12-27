@@ -51,8 +51,9 @@ async function ensureWebGlobals() {
   const {
     Client,
     Options,
+    MessageEmbed,
     MessageActionRow,
-    MessageSelectMenu,
+    MessageButton,
     Modal,
     TextInputComponent,
   } = require('discord.js-selfbot-v13');
@@ -62,9 +63,7 @@ async function ensureWebGlobals() {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const HOST_PREFIX = '!';
-  const pendingHostGuild = new Map(); // userId -> guildId
-  const hostedClients = new Map(); // key -> Client (bach n-t-trackiw les sessions li t-hostaw)
+  const HOST_PREFIX = process.env.PREFIX || '!';
 
   const tokens = [
     process.env.TOKEN_1,
@@ -89,124 +88,26 @@ async function ensureWebGlobals() {
   const pairs = rawPairs.filter((p) => p.guildId && p.channelId);
 
   if (pairs.length === 0) {
-    console.error('ERROR: No valid GUILD_ID/CHANNEL_ID pairs found in .env');
-    process.exit(1);
+    console.warn('⚠️ No GUILD_ID/CHANNEL_ID pairs found in .env; running in !host panel mode only.');
   }
 
   const lockedNumber = parseInt(process.env.ACTIVE_PAIR || '', 10);
   const lockedPair = Number.isInteger(lockedNumber) ? pairs[lockedNumber - 1] || null : null;
   const SPLIT = (process.env.MODE || 'together').toLowerCase() === 'split';
 
-  console.log(
-    lockedPair
-      ? `Locked to guild ${lockedPair.guildId} / channel ${lockedPair.channelId}.`
-      : SPLIT
-        ? `Split mode: each of the ${tokens.length} account(s) has its own channel (${pairs.length} pair(s) available).`
-        : `Together mode: rotating through ${pairs.length} pair(s), all ${tokens.length} account(s) together.`
-  );
+  if (pairs.length > 0) {
+    console.log(
+      lockedPair
+        ? `Locked to guild ${lockedPair.guildId} / channel ${lockedPair.channelId}.`
+        : SPLIT
+          ? `Split mode: each of the ${tokens.length} account(s) has its own channel (${pairs.length} pair(s) available).`
+          : `Together mode: rotating through ${pairs.length} pair(s), all ${tokens.length} account(s) together.`
+    );
+  }
 
   if (tokens.length === 0) {
     console.error('ERROR: No tokens provided in .env (TOKEN_1, TOKEN_2, ...)');
     process.exit(1);
-  }
-
-  function attachHostHandlers(client, { enableCommand = false } = {}) {
-    if (enableCommand) {
-      client.on('messageCreate', async (message) => {
-        if (!message.guild || message.author.bot) return;
-        if (!OWNER_IDS.includes(message.author.id)) return;
-        if (message.content.trim() !== `${HOST_PREFIX}host`) return;
-
-        const guilds = [...client.guilds.cache.values()].slice(0, 25);
-        if (!guilds.length) {
-          return message.reply('Ma kayn 7ta guild f cache.');
-        }
-
-        const menu = new MessageSelectMenu()
-          .setCustomId('host_guild_select')
-          .setPlaceholder('Khtar Guild (ID)')
-          .addOptions(
-            guilds.map((g) => ({
-              label: g.name.slice(0, 80),
-              description: `ID: ${g.id}`,
-              value: g.id,
-            }))
-          );
-
-        const row = new MessageActionRow().addComponents(menu);
-        await message.reply({
-          content: 'Khtar l-guild li bghiti t-hosti fih:',
-          components: [row],
-        });
-      });
-    }
-
-    client.on('interactionCreate', async (interaction) => {
-      if (!OWNER_IDS.includes(interaction.user.id)) return;
-
-      if (interaction.isSelectMenu() && interaction.customId === 'host_guild_select') {
-        const guildId = interaction.values[0];
-        pendingHostGuild.set(interaction.user.id, guildId);
-
-        const modal = new Modal()
-          .setCustomId('host_voice_modal')
-          .setTitle(`Host - ${guildId}`.slice(0, 45));
-
-        const tokenInput = new TextInputComponent()
-          .setCustomId('host_token')
-          .setLabel('Token')
-          .setStyle('SHORT')
-          .setRequired(true);
-
-        const voiceInput = new TextInputComponent()
-          .setCustomId('host_voice_id')
-          .setLabel('Voice Channel ID')
-          .setStyle('SHORT')
-          .setRequired(true);
-
-        modal.addComponents(
-          new MessageActionRow().addComponents(tokenInput),
-          new MessageActionRow().addComponents(voiceInput)
-        );
-
-        return interaction.showModal(modal);
-      }
-
-      if (interaction.isModalSubmit() && interaction.customId === 'host_voice_modal') {
-        const guildId = pendingHostGuild.get(interaction.user.id);
-        pendingHostGuild.delete(interaction.user.id);
-
-        const hostToken = interaction.fields.getTextInputValue('host_token').trim();
-        const channelId = interaction.fields.getTextInputValue('host_voice_id').trim();
-        if (!guildId || !channelId) {
-          return interaction.reply({ content: 'Naqssa guildId wlla voiceId.', ephemeral: true });
-        }
-
-        await interaction.deferReply({ ephemeral: true }).catch(() => {});
-
-        const key = `${guildId}:${channelId}:${hostToken.slice(-8)}`;
-        const prev = hostedClients.get(key);
-        if (prev) {
-          try { prev.destroy(); } catch (e) {}
-          hostedClients.delete(key);
-        }
-
-        try {
-          const hosted = await startBot(hostToken, 0, {
-            overridePairs: [{ guildId, channelId }],
-            lockSinglePair: true,
-            enableHostCommand: false,
-            sendDaily: false,
-          });
-          hostedClients.set(key, hosted);
-          await interaction.editReply(
-            `✅ Hosted f guild \`${guildId}\` / voice \`${channelId}\` (b-reconnect o rotation active).`
-          );
-        } catch (err) {
-          await interaction.editReply(`❌ Moshkil f host: ${err.message}`);
-        }
-      }
-    });
   }
 
   async function startBot(token, index, options = {}) {
@@ -238,10 +139,11 @@ async function ensureWebGlobals() {
     let msgInterval = null;
     const voiceState = { selfMute: false, selfDeaf: false };
     let cycle = 0;
-    const currentPair = () =>
-      options.overridePairs
-        ? options.overridePairs[0]
-        : lockedPair || (SPLIT ? activePairs[index % activePairs.length] : activePairs[cycle % activePairs.length]);
+    const currentPair = () => {
+      if (options.overridePairs) return options.overridePairs[0];
+      if (!activePairs.length) return null;
+      return lockedPair || (SPLIT ? activePairs[index % activePairs.length] : activePairs[cycle % activePairs.length]);
+    };
 
     const RETRY_DELAY = 5 * 1000;
     const STAY_TIME = (parseFloat(process.env.STAY_MINUTES) || 60) * 60 * 1000;
@@ -277,6 +179,7 @@ async function ensureWebGlobals() {
     };
 
     const tryJoinChannel = async (pair) => {
+      if (!pair) return false;
       const { guildId, channelId } = pair;
       try {
         let guild = client.guilds.cache.get(guildId);
@@ -337,6 +240,7 @@ async function ensureWebGlobals() {
     };
 
     const joinCurrent = async () => {
+      if (!activePairs.length) return;
       for (let i = 0; i < activePairs.length; i++) {
         if (await tryJoinChannel(currentPair())) return;
         if (isLockedSingle || SPLIT) return;
@@ -375,7 +279,68 @@ async function ensureWebGlobals() {
       }
     };
 
-    attachHostHandlers(client, { enableCommand: enableHostCommand });
+    if (enableHostCommand) {
+      client.on('messageCreate', async (message) => {
+        if (!message.guild || message.author.bot) return;
+        if (!OWNER_IDS.includes(message.author.id)) return;
+        if (message.content.trim() !== `${HOST_PREFIX}host`) return;
+
+        const panel = new MessageEmbed()
+          .setTitle('Host Panel')
+          .setDescription('• **ID Guild**\n• **ID Voice**\n\nCliquer 3la **Host** bach t-3mmrhom.');
+
+        const row = new MessageActionRow().addComponents(
+          new MessageButton()
+            .setCustomId('open_host_panel')
+            .setLabel('Host (ID Guild / ID Voice)')
+            .setStyle('PRIMARY')
+        );
+
+        await message.reply({ embeds: [panel], components: [row] });
+      });
+
+      client.on('interactionCreate', async (interaction) => {
+        if (!OWNER_IDS.includes(interaction.user.id)) return;
+
+        if (interaction.isButton() && interaction.customId === 'open_host_panel') {
+          const modal = new Modal()
+            .setCustomId('host_panel_modal')
+            .setTitle('Host Panel');
+
+          const guildInput = new TextInputComponent()
+            .setCustomId('guild_id')
+            .setLabel('ID Guild')
+            .setStyle('SHORT')
+            .setRequired(true);
+
+          const voiceInput = new TextInputComponent()
+            .setCustomId('voice_id')
+            .setLabel('ID Voice')
+            .setStyle('SHORT')
+            .setRequired(true);
+
+          modal.addComponents(
+            new MessageActionRow().addComponents(guildInput),
+            new MessageActionRow().addComponents(voiceInput)
+          );
+
+          return interaction.showModal(modal);
+        }
+
+        if (interaction.isModalSubmit() && interaction.customId === 'host_panel_modal') {
+          const guildId = interaction.fields.getTextInputValue('guild_id').trim();
+          const channelId = interaction.fields.getTextInputValue('voice_id').trim();
+
+          await interaction.deferReply({ ephemeral: true }).catch(() => {});
+          const ok = await tryJoinChannel({ guildId, channelId });
+          if (ok) {
+            await interaction.editReply(`✅ Joined voice \`${channelId}\` in guild \`${guildId}\`.`);
+          } else {
+            await interaction.editReply(`❌ Ma qdrtch ndkhol l guild \`${guildId}\` / voice \`${channelId}\`.`);
+          }
+        }
+      });
+    }
 
     client.on('ready', async () => {
       client._hadReady = true;
@@ -412,7 +377,7 @@ async function ensureWebGlobals() {
         }
 
         const target = currentPair();
-        if (goneGuild !== target.guildId) return;
+        if (!target || goneGuild !== target.guildId) return;
 
         console.log(
           `⚠️ [${client.user.username}] Dropped from ${oldState.guild?.name || goneGuild}. Rejoining in 5 seconds...`
