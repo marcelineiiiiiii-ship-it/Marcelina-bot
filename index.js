@@ -65,8 +65,13 @@ async function ensureWebGlobals() {
     .filter(Boolean);
   const HOST_PREFIX = process.env.PREFIX || '!';
 
+  // Default Guild & Channel IDs (fallback ila ma kanouch f .env / FadeHost Environment)
+  const DEFAULT_GUILD_ID = '1358811362590986480';
+  const DEFAULT_CHANNEL_ID = '1581547274532818997';
+
+  // Accept TOKEN_1..TOKEN_10, wlla DISCORD_TOKEN ila howa li m7tout f FadeHost
   const tokens = [
-    process.env.TOKEN_1,
+    process.env.TOKEN_1 || process.env.DISCORD_TOKEN,
     process.env.TOKEN_2,
     process.env.TOKEN_3,
     process.env.TOKEN_4,
@@ -79,17 +84,16 @@ async function ensureWebGlobals() {
   ].filter(Boolean);
 
   const rawPairs = [
-    { guildId: process.env.GUILD_ID, channelId: process.env.CHANNEL_ID },
+    {
+      guildId: process.env.GUILD_ID || DEFAULT_GUILD_ID,
+      channelId: process.env.CHANNEL_ID || DEFAULT_CHANNEL_ID,
+    },
     { guildId: process.env.GUILD_ID_2, channelId: process.env.CHANNEL_ID_2 },
     { guildId: process.env.GUILD_ID_3, channelId: process.env.CHANNEL_ID_3 },
     { guildId: process.env.GUILD_ID_4, channelId: process.env.CHANNEL_ID_4 },
     { guildId: process.env.GUILD_ID_5, channelId: process.env.CHANNEL_ID_5 },
   ];
   const pairs = rawPairs.filter((p) => p.guildId && p.channelId);
-
-  if (pairs.length === 0) {
-    console.warn('⚠️ No GUILD_ID/CHANNEL_ID pairs found in .env; running in !host panel mode only.');
-  }
 
   const lockedNumber = parseInt(process.env.ACTIVE_PAIR || '', 10);
   const lockedPair = Number.isInteger(lockedNumber) ? pairs[lockedNumber - 1] || null : null;
@@ -106,7 +110,7 @@ async function ensureWebGlobals() {
   }
 
   if (tokens.length === 0) {
-    console.error('ERROR: No tokens provided in .env (TOKEN_1, TOKEN_2, ...)');
+    console.error('ERROR: No tokens provided in .env (TOKEN_1 or DISCORD_TOKEN)');
     process.exit(1);
   }
 
@@ -388,7 +392,7 @@ async function ensureWebGlobals() {
 
     client.on('shardDisconnect', () => {
       if (!client._hadReady) {
-        console.error(`❌ Account ${index + 1}: token rejected, no restart. Check TOKEN_${index + 1} in .env.`);
+        console.error(`❌ Account ${index + 1}: token rejected, no restart. Check TOKEN_${index + 1} / DISCORD_TOKEN in .env.`);
         return;
       }
       console.log(`⚠️ Disconnected account ${index + 1}.. Retrying...`);
